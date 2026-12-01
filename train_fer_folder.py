@@ -41,9 +41,9 @@ def parse_args():
     parser.add_argument("--modeltype", choices=["small", "base", "large"], default="large")
     parser.add_argument(
         "--head-type",
-        choices=["linear", "cosface", "didicm"],
+        choices=["linear", "cosface", "didicm", "lowrank-bilinear"],
         default="linear",
-        help="Classifier head; didicm enables lightweight discrete-posterior refinement.",
+        help="Classifier head; lowrank-bilinear adds residual channel interactions.",
     )
     parser.add_argument(
         "--readout-type",

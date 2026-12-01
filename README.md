@@ -136,6 +136,26 @@ uses an EMA teacher to estimate per-sample confidence, reduce the weight of
 uncertain samples, and dynamically smooth their targets. This is an
 implementation inspired by OTP-NS rather than a full teacher-pool reproduction.
 
+### Low-rank bilinear residual classification head
+
+Use `--readout-type local --head-type lowrank-bilinear
+--spatial-enhancement none --loss-type baseline` with either folder trainer.
+The existing linear classifier is retained. A separate branch normalizes the
+pooled 512-D feature, projects it twice to 64 dimensions, multiplies the two
+projections elementwise, normalizes, and maps the result to residual logits.
+The final residual projection starts at zero, preserving the linear logits
+at initialization. The projection factors start receiving gradients after
+the residual projection becomes nonzero. No token covariance or additional
+loss is used. The branch is present at inference and adds about 67K parameters.
+
+This is a custom experimental head, not a reproduction of a recent paper or
+an established accuracy improvement. Keep batch size 128, seed, AMP/TTA and
+the original classification loss fixed; compare against local attention alone.
+Do not resume from a different head's checkpoint. Use fresh output directories
+`result/RAF-DB/local-attention-lowrank-bilinear` or
+`result/FERPLUS/local-attention-lowrank-bilinear`. Select physical GPU 1 with
+`--gpu 1` alone: the trainers set CUDA_VISIBLE_DEVICES internally.
+
 ### DiDiCM-inspired classification head
 
 Use `--readout-type local --head-type didicm --spatial-enhancement none` in

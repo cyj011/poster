@@ -69,6 +69,32 @@ class ClassificationHead(nn.Module):
         return y_hat
 
 
+class LowRankBilinearHead(nn.Module):
+    """Linear logits plus a low-rank quadratic interaction of pooled features."""
+
+    def __init__(self, input_dim: int, target_dim: int, rank: int = 64):
+        super().__init__()
+        if min(input_dim, target_dim, rank) < 1:
+            raise ValueError("input_dim, target_dim and rank must be positive")
+        # Create the baseline branch first to preserve its seeded initialization.
+        self.linear = nn.Linear(input_dim, target_dim)
+        self.feature_norm = nn.LayerNorm(input_dim)
+        self.left = nn.Linear(input_dim, rank, bias=False)
+        self.right = nn.Linear(input_dim, rank, bias=False)
+        self.interaction_norm = nn.LayerNorm(rank)
+        self.residual = nn.Linear(rank, target_dim, bias=False)
+        nn.init.zeros_(self.residual.weight)
+
+    def forward(self, x):
+        x = x.reshape(x.size(0), -1)
+        normalized = self.feature_norm(x)
+        left, right = self.left(normalized), self.right(normalized)
+        # Compute the product and normalization in FP32 under mixed precision.
+        with torch.autocast(device_type=x.device.type, enabled=False):
+            interaction = self.interaction_norm(left.float() * right.float())
+        return self.linear(x) + self.residual(interaction)
+
+
 class CosFaceClassificationHead(nn.Module):
     """CosFace head with an angular margin during training only."""
 
@@ -361,7 +387,7 @@ class pyramid_trans_expr(nn.Module):
         spatial_enhancement="none",
     ):
         super().__init__()
-        if head_type not in {"linear", "cosface", "didicm"}:
+        if head_type not in {"linear", "cosface", "didicm", "lowrank-bilinear"}:
             raise ValueError(f"Unsupported head type: {head_type}")
         if readout_type not in {"original", "local"}:
             raise ValueError(f"Unsupported readout type: {readout_type}")
@@ -431,6 +457,8 @@ class pyramid_trans_expr(nn.Module):
                 input_dim=512,
                 target_dim=self.num_classes,
             )
+        elif head_type == "lowrank-bilinear":
+            self.head = LowRankBilinearHead(input_dim=512, target_dim=self.num_classes)
         elif head_type == "didicm":
             self.head = DiDiCMClassificationHead(
                 input_dim=512,
