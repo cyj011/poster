@@ -51,9 +51,9 @@ def parse_args():
     )
     parser.add_argument(
         "--readout-type",
-        choices=["original", "local"],
+        choices=["original", "local", "local-drop"],
         default="original",
-        help="Feature readout; local applies attention pooling to final facial tokens.",
+        help="Feature readout; local-drop adds training-only 20%% token masking to local pooling.",
     )
     parser.add_argument(
         "--spatial-enhancement",

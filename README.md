@@ -136,6 +136,26 @@ uses an EMA teacher to estimate per-sample confidence, reduce the weight of
 uncertain samples, and dynamically smooth their targets. This is an
 implementation inspired by OTP-NS rather than a full teacher-pool reproduction.
 
+### Training-only local token dropout
+
+Use `--readout-type local-drop --head-type linear --spatial-enhancement none
+--loss-type baseline` in either folder trainer. This is a separate experimental
+regularizer, not a new paper reproduction or demonstrated robustness method.
+During training, each image retains a uniformly random subset of about 80%
+of the local pooling candidates; masked attention logits are excluded before
+softmax. At least one token is retained and weights are renormalized. The
+existing candidate set is unchanged: 49 image tokens, the landmark summary
+token, and 49 landmark tokens. The main image CLS path is untouched. This is
+readout masking after fusion, not pixel occlusion or removal from the backbone.
+
+Evaluation uses all tokens, exactly as local readout with the same weights.
+No parameters are added. The two SAM passes draw fresh masks, like ordinary
+training dropout. Start a fresh run, retaining batch size 128 and the original
+loss, AMP/TTA, seed and optimizer; do not stack SupCon or the bilinear head in
+the first comparison. Use output directories `result/RAF-DB/local-drop` and
+`result/FERPLUS/local-drop`. Checkpoints record `readout_type=local-drop`;
+resume with that setting. Compare multiple matched seeds before claiming gains.
+
 ### Low-rank bilinear residual classification head
 
 Use `--readout-type local --head-type lowrank-bilinear

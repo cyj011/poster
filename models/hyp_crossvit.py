@@ -214,12 +214,17 @@ class HyVisionTransformer(nn.Module):
     def __init__(self, in_chans=49, q_chanel = 49, num_classes=1000, embed_dim=512, depth=12,
                  num_heads=8, mlp_ratio=4., qkv_bias=True, distilled=False,
                  drop_rate=0., attn_drop_rate=0., drop_path_rate=0., local_token_readout=False, norm_layer=None,
-                 act_layer=None, weight_init=''):
+                 act_layer=None, weight_init='', local_token_drop=0.0):
 
         super().__init__()
         self.num_classes = num_classes
         self.in_chans = in_chans
         self.local_token_readout = local_token_readout
+        if not 0.0 <= local_token_drop < 1.0:
+            raise ValueError("local_token_drop must be in [0, 1)")
+        if local_token_drop and not local_token_readout:
+            raise ValueError("Token dropping requires local-token readout")
+        self.local_token_drop = local_token_drop
         self.num_features = self.embed_dim = embed_dim  # num_features for consistency with other models
         norm_layer = norm_layer or partial(nn.LayerNorm, eps=1e-6)
         act_layer = act_layer or nn.GELU
@@ -245,6 +250,16 @@ class HyVisionTransformer(nn.Module):
             self.local_scale = nn.Parameter(torch.zeros(()))
 
 
+
+    def local_attention_weights(self, tokens):
+        scores = self.local_score(tokens).squeeze(-1)
+        if self.training and self.local_token_drop > 0:
+            # Fixed-size random subsets guarantee at least one retained token.
+            keep_count = max(1, round(tokens.size(1) * (1 - self.local_token_drop)))
+            selected = torch.rand(scores.shape, device=scores.device).topk(keep_count, dim=1).indices
+            keep = torch.zeros_like(scores, dtype=torch.bool).scatter_(1, selected, True)
+            scores = scores.masked_fill(~keep, float('-inf'))
+        return scores.softmax(dim=1).unsqueeze(-1)
 
     def forward(self, x, x_lm, return_tokens=False, image_token_adapter=None):
         if image_token_adapter is not None and not self.local_token_readout:
@@ -276,8 +291,7 @@ class HyVisionTransformer(nn.Module):
         x_class1 = new_x_l[:,0,:]
         if self.local_token_readout:
             local_tokens = new_x_l[:, 1:, :]
-            local_weights = self.local_score(local_tokens).squeeze(-1)
-            local_weights = local_weights.softmax(dim=1).unsqueeze(-1)
+            local_weights = self.local_attention_weights(local_tokens)
             local_feature = (local_tokens * local_weights).sum(dim=1)
             x_class1 = x_class1 + torch.tanh(self.local_scale) * self.local_proj(local_feature)
         if return_tokens:

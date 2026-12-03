@@ -389,11 +389,11 @@ class pyramid_trans_expr(nn.Module):
         super().__init__()
         if head_type not in {"linear", "cosface", "didicm", "lowrank-bilinear"}:
             raise ValueError(f"Unsupported head type: {head_type}")
-        if readout_type not in {"original", "local"}:
+        if readout_type not in {"original", "local", "local-drop"}:
             raise ValueError(f"Unsupported readout type: {readout_type}")
         if spatial_enhancement not in {"none", "multiscale", "hco", "ncssd"}:
             raise ValueError(f"Unsupported spatial enhancement: {spatial_enhancement}")
-        if spatial_enhancement in {"hco", "ncssd"} and readout_type != "local":
+        if spatial_enhancement in {"hco", "ncssd"} and readout_type not in {"local", "local-drop"}:
             raise ValueError(
                 f"{spatial_enhancement.upper()} requires --readout-type local "
                 "to read enhanced image tokens"
@@ -443,7 +443,8 @@ class pyramid_trans_expr(nn.Module):
         self.pyramid_fuse = HyVisionTransformer(in_chans=49, q_chanel = 49, embed_dim=512,
                                              depth=depth, num_heads=8, mlp_ratio=2.,
                                              drop_rate=0., attn_drop_rate=0., drop_path_rate=0.1,
-                                             local_token_readout=readout_type == "local")
+                                             local_token_readout=readout_type in {"local", "local-drop"},
+                                             local_token_drop=0.2 if readout_type == "local-drop" else 0.0)
 
         if spatial_enhancement == "multiscale":
             self.spatial_adaptor = MultiScaleSpatialAdaptor(input_dim=512, expansion=2)
