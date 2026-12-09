@@ -59,10 +59,11 @@ def parse_args():
     )
     parser.add_argument(
         "--loss-type",
-        choices=["baseline", "otpns", "supcon"],
+        choices=["baseline", "otpns", "supcon", "pyramid"],
         default="baseline",
-        help="Training loss; supcon adds supervised contrastive feature learning.",
+        help="Training objective; pyramid adds auxiliary supervision to medium/coarse scales.",
     )
+    parser.add_argument("--pyramid-aux-weight", type=float, default=0.2)
     parser.add_argument("--supcon-weight", type=float, default=0.10)
     parser.add_argument("--supcon-temperature", type=float, default=0.07)
     parser.add_argument(
@@ -253,6 +254,7 @@ def save_checkpoint(
         "otpns_ema_decay": args.otpns_ema_decay,
         "supcon_weight": args.supcon_weight,
         "supcon_temperature": args.supcon_temperature,
+        "pyramid_aux_weight": args.pyramid_aux_weight,
         "teacher_state_dict": teacher_model.state_dict() if teacher_model is not None else None,
         "amp": amp_enabled,
         "tta": tta,
@@ -374,6 +376,7 @@ def main():
         head_type=args.head_type,
         readout_type=args.readout_type,
         spatial_enhancement=args.spatial_enhancement,
+        pyramid_supervision=args.loss_type == "pyramid",
     ).to(device)
     if not 0.0 < args.otpns_ema_decay < 1.0:
         raise ValueError("--otpns-ema-decay must be between 0 and 1")
@@ -403,6 +406,8 @@ def main():
     lsce_criterion = LabelSmoothingCrossEntropy(smoothing=0.2)
     if args.supcon_weight < 0:
         raise ValueError("--supcon-weight must be non-negative")
+    if args.pyramid_aux_weight < 0:
+        raise ValueError("--pyramid-aux-weight must be non-negative")
     if args.supcon_temperature <= 0:
         raise ValueError("--supcon-temperature must be positive")
 
@@ -427,6 +432,8 @@ def main():
             f"SupCon weight: {args.supcon_weight}, "
             f"temperature: {args.supcon_temperature}"
         )
+    if args.loss_type == "pyramid":
+        print(f"Pyramid auxiliary loss weight: {args.pyramid_aux_weight}")
     print(f"Spatial enhancement: {args.spatial_enhancement}")
     if teacher_model is not None:
         print(f"OTP-NS-style EMA decay: {args.otpns_ema_decay}")
@@ -527,7 +534,13 @@ def main():
                 dtype=torch.bfloat16,
                 enabled=amp_enabled,
             ):
-                outputs, features = model(images, targets)
+                model_output = model(
+                    images, targets, return_aux=args.loss_type == "pyramid"
+                )
+                if args.loss_type == "pyramid":
+                    outputs, features, aux_logits = model_output
+                else:
+                    outputs, features = model_output
                 if teacher_logits is None:
                     classification_loss = (
                         ce_criterion(outputs, targets)
@@ -537,6 +550,12 @@ def main():
                     if args.loss_type == "supcon":
                         loss = loss + args.supcon_weight * supervised_contrastive_loss(
                             features, targets, args.supcon_temperature
+                        )
+                    elif args.loss_type == "pyramid":
+                        loss = loss + args.pyramid_aux_weight * sum(
+                            ce_criterion(aux, targets)
+                            + 2.0 * lsce_criterion(aux, targets)
+                            for aux in aux_logits
                         )
                 else:
                     loss = otpns_style_loss(outputs, teacher_logits, targets)
@@ -548,7 +567,13 @@ def main():
                 dtype=torch.bfloat16,
                 enabled=amp_enabled,
             ):
-                outputs, features = model(images, targets)
+                model_output = model(
+                    images, targets, return_aux=args.loss_type == "pyramid"
+                )
+                if args.loss_type == "pyramid":
+                    outputs, features, aux_logits = model_output
+                else:
+                    outputs, features = model_output
                 if teacher_logits is None:
                     classification_loss = (
                         ce_criterion(outputs, targets)
@@ -558,6 +583,12 @@ def main():
                     if args.loss_type == "supcon":
                         loss = loss + args.supcon_weight * supervised_contrastive_loss(
                             features, targets, args.supcon_temperature
+                        )
+                    elif args.loss_type == "pyramid":
+                        loss = loss + args.pyramid_aux_weight * sum(
+                            ce_criterion(aux, targets)
+                            + 2.0 * lsce_criterion(aux, targets)
+                            for aux in aux_logits
                         )
                 else:
                     loss = otpns_style_loss(outputs, teacher_logits, targets)

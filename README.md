@@ -156,6 +156,23 @@ the first comparison. Use output directories `result/RAF-DB/local-drop` and
 `result/FERPLUS/local-drop`. Checkpoints record `readout_type=local-drop`;
 resume with that setting. Compare multiple matched seeds before claiming gains.
 
+### Pyramid branch deep supervision
+
+Use `--readout-type local --head-type linear --spatial-enhancement none
+--loss-type pyramid` in either folder trainer. POSTER's fusion transformer
+already computes large, medium and coarse branches. The normal output continues
+to use the large branch and local-attention readout; two temporary linear
+classifiers supervise the medium and coarse CLS features during training.
+The objective is the existing main loss plus 0.2 times the sum of the two
+auxiliary losses (each uses the same CE + 2x label-smoothing criterion).
+Change the shared coefficient with `--pyramid-aux-weight`. Evaluation returns
+only the main logits; auxiliary classifiers are trained and stored in the
+checkpoint but are not used for prediction. This is deep supervision applied
+to POSTER's existing pyramid, not a new backbone or a validated accuracy gain.
+For a controlled first test, do not combine it with HCO, local-drop,
+lowrank-bilinear or SupCon. Checkpoints trained with `--loss-type pyramid`
+must be instantiated with the same loss type when loading in `test.py`.
+
 ### Low-rank bilinear residual classification head
 
 Use `--readout-type local --head-type lowrank-bilinear

@@ -385,6 +385,7 @@ class pyramid_trans_expr(nn.Module):
         head_type="linear",
         readout_type="original",
         spatial_enhancement="none",
+        pyramid_supervision=False,
     ):
         super().__init__()
         if head_type not in {"linear", "cosface", "didicm", "lowrank-bilinear"}:
@@ -398,9 +399,12 @@ class pyramid_trans_expr(nn.Module):
                 f"{spatial_enhancement.upper()} requires --readout-type local "
                 "to read enhanced image tokens"
             )
+        if pyramid_supervision and spatial_enhancement != "none":
+            raise ValueError("Pyramid supervision currently requires --spatial-enhancement none")
         self.head_type = head_type
         self.readout_type = readout_type
         self.spatial_enhancement = spatial_enhancement
+        self.pyramid_supervision = pyramid_supervision
 
         depth = 8
         if type == "small":
@@ -468,6 +472,12 @@ class pyramid_trans_expr(nn.Module):
         else:
             self.head = ClassificationHead(input_dim=512, target_dim=self.num_classes)
 
+        if pyramid_supervision:
+            self.pyramid_norm_m = nn.LayerNorm(256)
+            self.pyramid_norm_s = nn.LayerNorm(128)
+            self.pyramid_head_m = ClassificationHead(256, self.num_classes)
+            self.pyramid_head_s = ClassificationHead(128, self.num_classes)
+
         # Construct last so shared baseline weights keep the same seeded init.
         if spatial_enhancement == "hco":
             self.hco_adapter = ResidualHeatConduction(dim=512, grid_size=7)
@@ -484,7 +494,7 @@ class pyramid_trans_expr(nn.Module):
         self.face_landback.eval()
         return self
 
-    def forward(self, x, targets=None):
+    def forward(self, x, targets=None, return_aux=False):
         B_ = x.shape[0]
         x_face = F.interpolate(x, size=112)
         _, x_face = self.face_landback(x_face)
@@ -501,13 +511,18 @@ class pyramid_trans_expr(nn.Module):
             image_token_adapter=getattr(
                 self, "hco_adapter", getattr(self, "ncssd_adapter", None)
             ),
+            return_pyramid_features=return_aux and self.pyramid_supervision,
         )
+        if return_aux and self.pyramid_supervision:
+            y_hat, feature_m, feature_s = fused
+        else:
+            feature_m = feature_s = None
         if self.spatial_enhancement == "multiscale":
             y_hat, spatial_tokens = fused
             enhanced_tokens = self.spatial_adaptor(spatial_tokens)
             enhanced_feature = enhanced_tokens.mean(dim=1)
             y_hat = y_hat + torch.tanh(self.spatial_scale) * self.spatial_proj(enhanced_feature)
-        else:
+        elif feature_m is None:
             y_hat = fused
         y_hat = self.se_block(y_hat)
         y_feat = y_hat
@@ -515,4 +530,10 @@ class pyramid_trans_expr(nn.Module):
             out = self.head(y_hat, targets)
         else:
             out = self.head(y_hat)
+        if feature_m is not None:
+            aux_logits = (
+                self.pyramid_head_m(self.pyramid_norm_m(feature_m)),
+                self.pyramid_head_s(self.pyramid_norm_s(feature_s)),
+            )
+            return out, y_feat, aux_logits
         return out, y_feat

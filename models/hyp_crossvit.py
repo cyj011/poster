@@ -261,7 +261,10 @@ class HyVisionTransformer(nn.Module):
             scores = scores.masked_fill(~keep, float('-inf'))
         return scores.softmax(dim=1).unsqueeze(-1)
 
-    def forward(self, x, x_lm, return_tokens=False, image_token_adapter=None):
+    def forward(
+        self, x, x_lm, return_tokens=False, image_token_adapter=None,
+        return_pyramid_features=False,
+    ):
         if image_token_adapter is not None and not self.local_token_readout:
             raise ValueError("Image token adapters require local-token readout")
         B = x.shape[0]
@@ -282,6 +285,8 @@ class HyVisionTransformer(nn.Module):
         #############################
         new_x_in = self.blocks(new_x_in)
         new_x_l = new_x_in[0]
+        new_x_m = new_x_in[1]
+        new_x_s = new_x_in[2]
         new_x_l = self.norm(new_x_l)
         if image_token_adapter is not None:
             image_tokens = image_token_adapter(new_x_l[:, 1:self.in_chans + 1, :])
@@ -296,6 +301,8 @@ class HyVisionTransformer(nn.Module):
             x_class1 = x_class1 + torch.tanh(self.local_scale) * self.local_proj(local_feature)
         if return_tokens:
             return x_class1, new_x_l[:, 1:self.in_chans + 1, :]
+        if return_pyramid_features:
+            return x_class1, new_x_m[:, 0, :], new_x_s[:, 0, :]
         return x_class1
 
 
