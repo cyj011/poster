@@ -173,6 +173,17 @@ For a controlled first test, do not combine it with HCO, local-drop,
 lowrank-bilinear or SupCon. Checkpoints trained with `--loss-type pyramid`
 must be instantiated with the same loss type when loading in `test.py`.
 
+### Leave-one-out class prototype compactness
+
+Use `--readout-type local --head-type linear --spatial-enhancement none
+--loss-type prototype` in either folder trainer. For each training batch, each
+sample is encouraged to align with the normalized mean feature of the other
+samples from its class. Singleton classes in a batch are skipped. The added
+term is training-only and controlled by `--prototype-weight` (default 0.1),
+so the model architecture and inference path are unchanged. Treat this as an
+experimental metric regularizer, not a validated accuracy improvement; first
+compare it alone against the matched local-attention baseline.
+
 ### Low-rank bilinear residual classification head
 
 Use `--readout-type local --head-type lowrank-bilinear

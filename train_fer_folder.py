@@ -59,11 +59,12 @@ def parse_args():
     )
     parser.add_argument(
         "--loss-type",
-        choices=["baseline", "otpns", "supcon", "pyramid"],
+        choices=["baseline", "otpns", "supcon", "pyramid", "prototype"],
         default="baseline",
-        help="Training objective; pyramid adds auxiliary supervision to medium/coarse scales.",
+        help="Training objective; prototype adds leave-one-out class prototype compactness.",
     )
     parser.add_argument("--pyramid-aux-weight", type=float, default=0.2)
+    parser.add_argument("--prototype-weight", type=float, default=0.1)
     parser.add_argument("--supcon-weight", type=float, default=0.10)
     parser.add_argument("--supcon-temperature", type=float, default=0.07)
     parser.add_argument(
@@ -134,6 +135,7 @@ from utils import (
     make_ema_teacher,
     otpns_style_loss,
     supervised_contrastive_loss,
+    leave_one_out_prototype_loss,
     update_ema_teacher,
 )
 
@@ -255,6 +257,7 @@ def save_checkpoint(
         "supcon_weight": args.supcon_weight,
         "supcon_temperature": args.supcon_temperature,
         "pyramid_aux_weight": args.pyramid_aux_weight,
+        "prototype_weight": args.prototype_weight,
         "teacher_state_dict": teacher_model.state_dict() if teacher_model is not None else None,
         "amp": amp_enabled,
         "tta": tta,
@@ -408,6 +411,8 @@ def main():
         raise ValueError("--supcon-weight must be non-negative")
     if args.pyramid_aux_weight < 0:
         raise ValueError("--pyramid-aux-weight must be non-negative")
+    if args.prototype_weight < 0:
+        raise ValueError("--prototype-weight must be non-negative")
     if args.supcon_temperature <= 0:
         raise ValueError("--supcon-temperature must be positive")
 
@@ -434,6 +439,8 @@ def main():
         )
     if args.loss_type == "pyramid":
         print(f"Pyramid auxiliary loss weight: {args.pyramid_aux_weight}")
+    if args.loss_type == "prototype":
+        print(f"Leave-one-out prototype loss weight: {args.prototype_weight}")
     print(f"Spatial enhancement: {args.spatial_enhancement}")
     if teacher_model is not None:
         print(f"OTP-NS-style EMA decay: {args.otpns_ema_decay}")
@@ -534,9 +541,7 @@ def main():
                 dtype=torch.bfloat16,
                 enabled=amp_enabled,
             ):
-                model_output = model(
-                    images, targets, return_aux=args.loss_type == "pyramid"
-                )
+                model_output = model(images, targets, return_aux=args.loss_type == "pyramid")
                 if args.loss_type == "pyramid":
                     outputs, features, aux_logits = model_output
                 else:
@@ -556,6 +561,10 @@ def main():
                             ce_criterion(aux, targets)
                             + 2.0 * lsce_criterion(aux, targets)
                             for aux in aux_logits
+                        )
+                    elif args.loss_type == "prototype":
+                        loss = loss + args.prototype_weight * leave_one_out_prototype_loss(
+                            features, targets
                         )
                 else:
                     loss = otpns_style_loss(outputs, teacher_logits, targets)
@@ -567,9 +576,7 @@ def main():
                 dtype=torch.bfloat16,
                 enabled=amp_enabled,
             ):
-                model_output = model(
-                    images, targets, return_aux=args.loss_type == "pyramid"
-                )
+                model_output = model(images, targets, return_aux=args.loss_type == "pyramid")
                 if args.loss_type == "pyramid":
                     outputs, features, aux_logits = model_output
                 else:
@@ -589,6 +596,10 @@ def main():
                             ce_criterion(aux, targets)
                             + 2.0 * lsce_criterion(aux, targets)
                             for aux in aux_logits
+                        )
+                    elif args.loss_type == "prototype":
+                        loss = loss + args.prototype_weight * leave_one_out_prototype_loss(
+                            features, targets
                         )
                 else:
                     loss = otpns_style_loss(outputs, teacher_logits, targets)

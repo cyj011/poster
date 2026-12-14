@@ -97,6 +97,29 @@ def supervised_contrastive_loss(
     return -mean_log_prob_pos[valid].mean()
 
 
+def leave_one_out_prototype_loss(features: Tensor, labels: Tensor) -> Tensor:
+    """Compact each class around prototypes formed from its other batch samples."""
+    if features.ndim != 2:
+        features = features.flatten(1)
+    if labels.ndim != 1 or features.size(0) != labels.size(0):
+        raise ValueError("features and labels must have matching batch dimensions")
+
+    normalized = F.normalize(features.float(), dim=1)
+    losses = []
+    for label in labels.unique():
+        class_features = normalized[labels == label]
+        if class_features.size(0) < 2:
+            continue
+        class_sum = class_features.sum(dim=0, keepdim=True)
+        leave_one_out = (class_sum - class_features) / (class_features.size(0) - 1)
+        prototypes = F.normalize(leave_one_out, dim=1)
+        losses.append(1.0 - (class_features * prototypes).sum(dim=1))
+
+    if not losses:
+        return features.sum() * 0.0
+    return torch.cat(losses).mean()
+
+
 def convert_label_to_similarity(normed_feature: Tensor, label: Tensor) -> Tuple[Tensor, Tensor]:
     similarity_matrix = normed_feature @ normed_feature.transpose(1, 0)
     label_matrix = label.unsqueeze(1) == label.unsqueeze(0)

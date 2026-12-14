@@ -1,0 +1,266 @@
+# POSTER 改进实验记录
+
+整理日期：2026-12-03
+记录范围：当前对话中的实验历史、用户提供的训练日志片段及实验目录截图。
+说明：本记录不是服务器日志的完整导出。未提供的数据一律标为“未提供”，不补写精度、不把建议当成已完成实验。
+“改进点”是实验候选名称，不代表已经具备论文新颖性、稳定精度提升或噪声鲁棒性。
+
+## 一、基线与指标约定
+
+1. 用户报告的 RAF-DB 原模型/base 准确率约为 91.76%。
+   base 是用户使用的实验名，不能据此推断 --modeltype base；后续命令多数使用 POSTER-large。
+2. RAF-DB local-attention：最佳 epoch 158，val acc 91.95%。
+3. RAF-DB 当前脚本按 val acc 选最佳 checkpoint。目录名 val 不足以判断是否独立验证集：
+   如果 3068 张 val 实际是 RAF-DB 官方测试集，反复选模型属于使用测试集调参，不能再视为独立测试结果。
+4. FER2013/FERPlus 使用 train/val/test：按 val 选择 checkpoint，再报告该 checkpoint 的 test acc 和 test macro-F1。
+   最佳 val 与最高 test 不能混选；最后一轮结果也不等于最佳 checkpoint 结果。
+5. 下文精度以百分比表示，差值使用“百分点”。macro-F1 保留原日志中的 0～1 数值。
+6. 后期常用配置：POSTER-large、300 epochs、batch size 128、val batch size 32、lr 4e-5、seed 123。
+   AMP/TTA、batch size、采样策略在早期实验中存在变化，不能默认所有历史实验配置完全一致。
+   原分类损失为 CE + 2 × LabelSmoothingCrossEntropy(smoothing=0.2)。
+
+## 二、RAF-DB 实验台账
+
+服务器结果根目录：/mnt/data/yanyi2025/cyj/otherModels/poster/result/RAF-DB/
+以下名称原则上与截图目录一致；技术细节未确认时明确注明。
+
+01. base：原模型对照
+    报告结果：约 91.76%，最佳 epoch 未提供。
+    用途：基线，不计为创新点；完整训练配置待核实。
+
+02. dual-gate：双门控分类头候选
+    历史参数：--head-type dual-gate。
+    用户反馈效果不好，后续替换。完整最佳精度未提供。
+    曾出现服务器脚本不支持 --head-type/--amp/--tta，属于代码版本不同步，不是模型性能问题。
+    门控具体计算形式需结合当时版本核实，不能由名称还原。
+
+03. attention-pool：注意力池化候选
+    截图确认存在目录；早期对话提到“加入 attention”后比较日志。
+    未提供可明确归属于该目录的最佳结果、参数与实现，不与后来 local-attention 自动合并。
+
+04. dropout：分类头正则化候选
+    历史参数：--head-type dropout。
+    用户口述：base 91.76%，该方案 91.20%。最佳 epoch 未提供。
+    结论：该次低于基线，后续替换。
+    与本次 local-drop 不同：此处是历史分类头 dropout；local-drop 是局部池化候选 token 的训练期屏蔽。
+
+05. layerscale：LayerScale 候选
+    最佳 epoch 136，val acc 91.75%。
+    日志最终 train acc 99.80%，val acc 91.40%。
+    结论：相对口述原基线无明显收益，已换方向。具体插入位置需核实历史代码。
+
+06. cosface：CosFace 分类头
+    最佳 epoch 259，val acc 91.20%。
+    思路：归一化特征与类别权重，训练目标类别加入余弦间隔。
+    结论：该次低于原基线，不作为主线；旧选项可用于复现。
+
+07. landmark-adapt：关键点分支适配候选
+    最佳 epoch 145，val acc 91.85%。
+    用户认为约 0.1 个百分点的提升偏小，明确放弃该方向。
+    具体适配结构需查当时版本，不宣称它是某篇论文的完整复现。
+
+08. gated-fusion：门控融合候选
+    截图确认存在目录，完整最佳结果未提供。
+    landmark-adapt 之后曾有末期 val acc 91.40%/91.30% 的日志片段，
+    但当时没有明确目录名，暂不将该片段归属于 gated-fusion，也不把末轮值当最佳值。
+
+09. multiscale：早期多尺度改进
+    最佳 epoch 272，val acc 91.75%。
+    结论：没有明显超过原基线，后续替换。
+    与后面的 local-attention-multiscale 为两个实验目录，不自动视为同一结构或配置。
+
+10. local-attention：局部注意力读取（保留的基础改进）
+    最佳 epoch 158，val acc 91.95%。
+    当前接口：--readout-type local --head-type linear --spatial-enhancement none。
+    当前实现：最终融合 token 注意力池化，以可学习残差叠加原 image CLS 表征。
+    池化候选包括 49 个图像 token、1 个 landmark summary token、49 个 landmark token。
+    相对用户口述原基线约 +0.19 个百分点；单次结果不足以证明统计稳定性。
+    用户明确要求保留，后续大部分方案在它的基础上测试。
+
+11. local-attention-otpns：样本级加权与动态目标
+    最佳 epoch 110，val acc 91.92%。
+    当前接口：--readout-type local --loss-type otpns。
+    当前简化实现使用 EMA teacher 置信度控制样本权重和动态标签目标，替换原训练损失。
+    这是 OTP-NS-inspired 简化训练方案，不是已核实的完整教师池复现。
+    相对 local-attention 单次结果 -0.03 个百分点；没有观察到收益，后续换方向。
+
+12. local-attention-dex-view：历史双视图一致性实验
+    截图目录拼写为 dex-view；对话中对应的候选方向是 CLEX-inspired 增强视图一致性。
+    目录与具体实现的映射尚需配置确认，不能仅凭目录断言完整实现了 CLEX。
+    最佳精度、epoch 未提供；随后用户要求替换为 Part Prototype Head。
+
+13. local-attention-part-prototype：Non-parametric Part Prototype Head 候选
+    用户报告最佳 epoch 115，val acc 91.98%。
+    该日志紧接 part-prototype 实验讨论，按上下文归档；日志片段未再次打印目录，建议核对服务器配置。
+    历史命令：--head-type part-prototype --readout-type local --loss-type baseline。
+    曾发生参数 invalid choice，随后讨论服务器同步；需区分启动失败日志与成功训练日志。
+    比 local-attention 单次结果 +0.03 个百分点，约 1 张/3068 张样本，不足以说明稳定改善。
+
+14. local-attention-multiscale：融合后的多尺度空间增强
+    思路：在融合图像 token 上加入多尺度膨胀深度卷积和残差增强。
+    当前接口：--readout-type local --spatial-enhancement multiscale。
+    历史称“Mamba-Adaptor 风格”，但多尺度卷积本身不是 Mamba 状态空间模块，也不是该论文完整复现。
+    曾多次出现 shell 换行、重定向和目录错误；这些不能作为算法效果结论。
+    可明确归属此目录的最佳训练结果未提供，后来换为 DiDiCM-inspired 分类头。
+
+15. local-attention-didicm：DiDiCM-inspired 简化分类头
+    最佳 epoch 125，val acc 91.69%（按对话先后归属，建议核对原目录日志）。
+    当前接口：--head-type didicm --readout-type local --spatial-enhancement none。
+    思路：初始类别后验经若干扰动、条件细化步骤输出分类结果。
+    对话中的“iDiCM 风格离散后验头”与它指同一候选，不应重复计数为两个创新点。
+    当前代码不是完整离散扩散训练方法；论文名称、年份及先前引用不在本记录中当作已核实事实。
+    相对 local-attention -0.26 个百分点，后续换方向；曾被重复推荐，应避免重复跑相同配置。
+
+16. local-attention-hco：热传导空间增强
+    最佳 epoch 141，val acc 91.98%。
+    当前接口：--head-type linear --readout-type local --spatial-enhancement hco。
+    思路：在局部池化前对 7×7 图像 token 做 DCT、可学习频率衰减、逆 DCT 及残差更新。
+    不替换 POSTER 主干；是 HCO 适配，不是完整 vHeat 骨干复现。
+    相对 local-attention +0.03 个百分点，暂未证明稳定收益。
+
+17. local-attention-ncssd：非因果共享状态空间适配
+    最佳 epoch 68，val acc 91.95%。
+    当前接口：--head-type linear --readout-type local --spatial-enhancement ncssd。
+    思路：融合后的图像 token 聚合共享低维状态，再将状态读回各位置。
+    是 NC-SSD-inspired 自定义适配器，不是完整 VSSD 复现。
+    与 local-attention 单次结果持平，未见收益。
+    工程记录：全套测试中旧 test_ncssd_global_mixing_and_gradients 仍失败，需独立排查测试/实现原因。
+    不能仅凭该测试失败断言空间交互一定不存在，后续主实验均未启用此模块。
+
+18. local-attention-supcon：监督式对比辅助损失
+    当前接口：--head-type linear --readout-type local --loss-type supcon。
+    损失：CE + 2×标签平滑损失 + 0.10×SupCon；temperature=0.07。
+    使用批内同类特征作正样本，不同类作负样本；没有同类伙伴的 anchor 不参与对比项。
+    当前是单视图批内监督式对比辅助项，不是额外生成两视图的完整 SupCon 训练方案。
+    不改变推理网络。截图有目录，代码已接入，但用户尚未提供训练结果。
+    状态：结果待补，不应标注为失败或成功；SupCon 本身也不是新提出的方法。
+
+19. local-attention-lowrank-bilinear：低秩双线性交互头
+    当前接口：--head-type lowrank-bilinear --readout-type local --loss-type baseline。
+    思路：保留原线性 logits；512 维特征经两个 64 维投影后逐元素相乘，归一化并映射成残差 logits。
+    新分支最终投影零初始化，初始输出等同原线性头；推理时保留新分支，约增加 6.7 万参数。
+    seed 123：最佳 epoch 293，val acc 92.14%。
+    原目录名没有 seed 后缀，按此前命令归为 seed 123；最终应以实际配置核实。
+    与 seed123 local-attention 91.95% 相比 +0.19 个百分点。
+    状态：代码与结果保留，候选第二改进点，尚未证明多种子稳定收益。
+
+20. local-attention-lowrank-bilinear-seed456
+    同一低秩头实验的重复运行，不是新的创新点。
+    最佳 epoch 46，val acc 91.95%。
+
+21. local-attention-lowrank-bilinear-seed789
+    同一低秩头实验的重复运行，不是新的创新点。
+    最佳 epoch 171，val acc 91.98%。
+
+22. local-attention-lowrank-bilinear2
+    截图确认存在该目录；未提供配置、代码差异或结果。
+    不能认定为第二版结构、重复种子或新的创新点。保留原名，待核实。
+
+23. local-drop：局部注意力 Token Dropout
+    当前接口：--head-type linear --readout-type local-drop --loss-type baseline。
+    在 local-attention 的 99 个池化候选中，训练时每个样本随机保留约 80%（79 个），屏蔽其余候选。
+    softmax 前屏蔽 logits，并对保留候选重新归一化；评估时使用全部候选，不新增参数。
+    这是融合后池化正则化，不是输入遮挡、主干 token 删除或空间增强，也不等同早期分类头 dropout。
+    当前命令包含 local-attention，但不包含 lowrank-bilinear；也未叠加 SupCon。
+    三种子结果（RAF-DB val acc）：seed123 92.18%（best epoch 281）；
+    seed456 91.56%（best epoch 86）；seed789 92.05%（best epoch 142）。
+    均值 91.93%，样本标准差（ddof=1）约 0.33 个百分点。
+    与单次 local-attention 91.95% 相比均值低 0.02 个百分点；这是未匹配种子比较，
+    不能据此判定 local-drop 一定更差，也不能宣称稳定提升。seed456 明显偏低，显示种子间波动。
+    当前证据：保留为实验记录，但不建议作为已验证有效的独立改进点；需补齐同种子 local-attention 对照。
+    测试：新增 6 项测试通过；当时全套 32/33 通过，唯一失败为旧 NC-SSD 测试。
+
+## 三、FER2013 与 FERPlus 已知结果
+
+24. local-attention-pyramid：POSTER 金字塔分支深监督（已放弃）
+    当前接口：--head-type linear --readout-type local --spatial-enhancement none --loss-type pyramid。
+    使用现有融合器中、粗尺度 CLS 特征，各加 LayerNorm 与线性辅助分类头；主输出仍走 local-attention。
+    损失：主分类损失 + 0.2 ×（中尺度分类损失 + 粗尺度分类损失）；三项均用 CE + 2×label smoothing。
+    系数由 --pyramid-aux-weight 控制，默认 0.2；两个 SAM forward 均计算辅助损失。
+    验证/测试只使用主 logits，辅助头不参与推理预测，但随 checkpoint 保存以便恢复训练。
+    不与 lowrank-bilinear、local-drop 或空间增强堆叠，先做单因素实验。
+    这是已有深监督思想在 POSTER 多尺度结构上的应用，不声称是新论文方法或已证明的创新。
+    用户决定不继续该改进点；没有可用于判断精度增益的真实训练结果。
+    专项测试通过；完整测试曾有 1 项旧 NC-SSD 测试失败，与该改动无关。
+
+25. local-attention-prototype：留一类内原型紧致损失（新候选，待训练）
+    当前接口：--head-type linear --readout-type local --spatial-enhancement none --loss-type prototype。
+    每个样本与同批次其他同类特征构成的归一化原型对齐；类别在当前 batch 中只有一个样本时跳过。
+    训练目标为原主分类损失 + --prototype-weight（默认 0.1）× 原型紧致损失。
+    仅为训练期特征正则项，不改变模型结构与推理计算；不与 SupCon、lowrank-bilinear、local-drop 或空间模块叠加，先单独对照。
+    这不是已验证提升的论文复现或新结构，等待真实数据结果再决定是否保留。
+    新增 2 项专项测试通过；全量测试仍有 1 项既有 NC-SSD 测试失败。
+
+FER2013（服务器结果目录 result/fer2013/）：
+  baseline：最佳 epoch 133；val acc 73.39%；test acc 74.73%；test macro-F1 0.7363。
+  local-attention：最佳 epoch 236；val acc 73.34%；test acc 74.51%；test macro-F1 0.7364。
+  test acc 差值：-0.22 个百分点；macro-F1 差值 +0.0001。
+  结论：该次 local-attention 没有超过 baseline 的测试准确率，不能仅引用 RAF-DB 提升概括所有数据集。
+
+FERPlus（服务器结果目录 result/FERPLUS/）：
+  baseline：最佳 epoch 8；val acc 87.44%；test acc 85.43%；test macro-F1 0.6953。
+  local-attention：最佳 epoch 17；val acc 87.24%；test acc 85.69%；test macro-F1 0.7197。
+  test acc 差值：+0.26 个百分点；macro-F1 差值 +0.0244。
+  结论：该次测试集准确率和 macro-F1 提升，验证准确率略降；最终性能应报告验证选择模型对应的测试结果。
+  数据路径：/mnt/data/yanyi2025/cyj/ferplus/fer_img/。
+  用户转换后样本数：train 28150、val 3526、test 3522，共 8 类。
+  这是转换后的分类文件夹版本；投票聚合与过滤规则会影响比较，不能自动等同所有 FERPlus 文献协议。
+
+其他候选虽曾给出 FERPlus/FER2013 命令，但目前没有明确结果，不能记为完成或有效。
+
+## 四、低秩头多随机种子汇总与结论修正
+
+种子       最佳 epoch       RAF-DB val acc
+123        293              92.14%
+456         46              91.95%
+789        171              91.98%
+
+均值：92.0233%，约 92.02%。
+样本标准差（ddof=1）：约 0.1021 个百分点，可写 92.02% ± 0.10%。
+以上由日志四位小数换算，存在显示舍入误差；应优先使用 metrics.csv 的原始精度。
+
+重要修正：不能把这三次结果都与单个 seed123 的 local-attention 91.95% 比较，进而认定多种子稳定提升或不稳定提升。
+还需 local-attention 在 seed456、seed789 下的匹配结果，再计算逐种子差值及均值/标准差。
+目前仅能说“低秩头三次运行均值约 92.02%，收益是否稳定尚待匹配基线验证”。
+最佳 checkpoint 本身由验证集选择；多种子不能替代独立测试，也不能消除多次试验挑选最高结果的偏差。
+
+## 五、local-drop 多随机种子结果
+
+种子       最佳 epoch       RAF-DB val acc
+123        281              92.18%
+456         86              91.56%
+789        142              92.05%
+
+均值：91.93%；样本标准差（ddof=1）：约 0.33 个百分点。
+相对目前仅有的单次 local-attention 91.95%，表面差值为 -0.02 个百分点，
+但基线种子未匹配，因此该差值只作参考。下一步应跑 local-attention 线性头的 seed 456 和 789，
+同 seed 逐项比较，再根据配对差值判断 token dropout 是否稳定有效。
+
+## 六、已运行的三项组合实验
+
+POSTER-large + local-attention + lowrank-bilinear + local-drop，RAF-DB，seed 123。
+目录：result/RAF-DB/local-drop-lowrank-bilinear-seed123/。
+配置按此前命令：300 epochs、batch size 128、原 baseline loss、无空间增强。
+最佳 epoch 88，val acc 91.98%。日志摘录只包含 epoch 285-300；
+最佳 epoch 对应的 macro-F1 未提供。epoch 300 的 f1=0.8678 不能当作最佳 checkpoint 的 F1。
+
+该组合比 local-drop seed123（92.18%）低 0.20 个百分点，比 lowrank-bilinear seed123（92.14%）低 0.16 个百分点，
+只比单次 local-attention（91.95%）高 0.03 个百分点。当前没有证据表明三者存在正向协同，
+更像是组合没有超过各自单项。只做了一次 seed，结论是“暂不推荐该组合”，不是证明组合必然无效。
+
+## 七、已讨论但未确认运行的组合与方向
+
+1. local-drop + lowrank-bilinear：支持 --readout-type local-drop --head-type lowrank-bilinear。
+   建议新目录 local-drop-lowrank-bilinear，但未提供该组合训练结果，截图也未展示该目录。
+2. DINOv3 等外部强基线、MoE-ViE 视频化、完整 VSSD/MambaVision 骨干替换：曾讨论，不计为本仓库已完成改进。
+3. D3FER 式队列/动量分支、完整 OTP-NS 教师池、完整 CLEX：只是借鉴或候选讨论，不自动等同现有简化实现。
+4. 没有噪声率、遮挡或跨域测试结果，不应把普通 RAF-DB/FERPlus 准确率改善表述为已证明抗噪鲁棒性。
+
+## 八、后续补充规则
+
+每个新实验至少补充：目录名、Git commit、完整命令、seed、实际 GPU、数据划分及过滤规则、最佳 epoch、
+最佳 checkpoint 对应 val acc/macro-F1、独立 test 指标（若有）、参数量、耗时、结论。
+不同方案与不同种子使用独立目录，不覆盖已有日志和 checkpoint。
+比较时保持预训练权重、batch size、采样、增强、AMP/TTA、优化器、损失与训练轮数一致。
+当前脚本内部设置 CUDA_VISIBLE_DEVICES；使用 --gpu 1 指定物理 GPU 1，不再混用外部 GPU=1 与 --gpu 0。
+服务器完整日志、metrics.csv 与 checkpoint 配置应优先于本记录中的上下文推断；核实后再更新本文件。
